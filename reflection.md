@@ -4,8 +4,7 @@
 
 **a. Initial design**
 
-- Briefly describe your initial UML design.
-- What classes did you include, and what responsibilities did you assign to each?
+My initial UML design consists of the core entities which are Owner, Pet, Task, and Schedule. For Owner, each owner can be assigned to multiple Pets but each Pet can only be referenced to one Owner. The Pet class holds different properties that represent the Pet such as name, breed, type (dog or cat), weight, and color. The owner can add or edit pets. Also, they can retrieve the information of their own pets. Each Pet has mulitple Tasks, each of which is specified task type (such as walks, feeding, meds, enrichment, grooming, etc.), level of priority, contraints, and duration. Each task is editable and reassigned to different pets if needed. The Schedule class holds the Pet as one of its primary property since each pet has its own schedule. Multiple tasks are stored within one schedule.
 
 **b. Design changes**
 

@@ -2,14 +2,40 @@ classDiagram
     %% Replace the placeholders below with your actual classes, attributes, methods, and relationships.
     %% Keep this file updated so it matches your final implementation.
 
-    class ClassName {
-        +type attribute
-        +method() returnType
+    class Owner {
+        +String owner_id
+        +String first_name
+        +String last_name
+        +String phone_number
+        +String address
+        +List<Pet> pets
+        +edit_pet(pet_id) void
+        +add_pet(pet) void
+        +get_pet(pet_id) void
+        +add_task(pet_id) void
+        +schedule_task(pet_id) void
     }
 
-    class AnotherClass {
-        +type attribute
-        +method() returnType
+    class Pet {
+        +String pet_id
+        +String name
+        +String breed
+        +Int weight
+        +List<String> colors
+        +Owner owner
+        +List<Task> tasks
+        +get_tasks(pet_id) List<Task>
     }
 
-    ClassName --> AnotherClass : relationship
+    class Task {
+       +String task_id
+       +String task_type
+       +Int duration
+       +Int level_of_priority
+       +List<String> constraints
+       +Pet pet
+       +assign_pet(pet_id) void
+    }
+
+    Owner "1" --> "*" Pet : has
+    Pet "1" --> "*" Task : has
