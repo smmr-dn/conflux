@@ -8,8 +8,7 @@ My initial UML design consists of the core entities which are Owner, Pet, Task, 
 
 **b. Design changes**
 
-- Did your design change during implementation?
-- If yes, describe at least one change and why you made it.
+Claude gave me some helpful suggestions by adding two more entities (DailyScheduler and SchedulEntry) for my existing methods and their return type such as passing task into Owner.add_task(pet_id, task) or updated_pet into Owner.edit_pet(pet_id, updated_pet). It also extended Task to support real scheduling constraints: earliest_start, latest_end, is_recurring, and recurrence_rule. For relationship, Claude suggested adding more explicit relationships that are Scheduler uses Task, creates DailySchedule, DailySchedule contains ScheduleEntry, and ScheduleEntry references Task.
 
 ---
 

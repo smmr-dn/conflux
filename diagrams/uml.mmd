@@ -1,7 +1,4 @@
 classDiagram
-    %% Replace the placeholders below with your actual classes, attributes, methods, and relationships.
-    %% Keep this file updated so it matches your final implementation.
-
     class Owner {
         +String owner_id
         +String first_name
@@ -9,11 +6,10 @@ classDiagram
         +String phone_number
         +String address
         +List<Pet> pets
-        +edit_pet(pet_id) void
+        +edit_pet(pet_id, updated_pet) void
         +add_pet(pet) void
-        +get_pet(pet_id) void
-        +add_task(pet_id) void
-        +schedule_task(pet_id) void
+        +get_pet(pet_id) Pet
+        +add_task(pet_id, task) void
     }
 
     class Pet {
@@ -24,18 +20,53 @@ classDiagram
         +List<String> colors
         +Owner owner
         +List<Task> tasks
-        +get_tasks(pet_id) List<Task>
+        +get_tasks() List<Task>
     }
 
     class Task {
        +String task_id
        +String task_type
        +Int duration
-       +Int level_of_priority
+       +String priority
+       +Boolean is_recurring
+       +String frequency
+       +String completion_status
        +List<String> constraints
        +Pet pet
-       +assign_pet(pet_id) void
+       +assign_pet(pet) void
+    }
+
+    class Scheduler {
+        +String day_start
+        +String day_end
+        +create_daily_plan(owner) List<DailySchedule>
+        +sort_tasks(tasks) List<Task>
+        +filter_by_constraints(tasks, available_minutes) List<Task>
+        +explain_plan(schedule) String
+    }
+
+    class DailySchedule {
+        +String schedule_id
+        +String date
+        +Pet pet
+        +List<ScheduleEntry> entries
+        +Int total_minutes_used
+        +Int remaining_minutes
+        +List<Task> unscheduled_tasks
+        +add_entry(entry) void
+    }
+
+    class ScheduleEntry {
+        +Task task
+        +String start_time
+        +String end_time
+        +String reason_selected
     }
 
     Owner "1" --> "*" Pet : has
     Pet "1" --> "*" Task : has
+    Scheduler ..> Owner : uses
+    Scheduler ..> Task : uses
+    Scheduler ..> DailySchedule : creates
+    DailySchedule "1" --> "*" ScheduleEntry : contains
+    ScheduleEntry --> Task : schedules
