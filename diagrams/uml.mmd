@@ -35,7 +35,10 @@ classDiagram
        +String completion_status
        +List<String> constraints
        +Pet pet
+       +String due_date
+       +String preferred_time
        +assign_pet(pet) void
+       +mark_complete() Task
     }
 
     class Scheduler {
@@ -45,6 +48,7 @@ classDiagram
         +sort_tasks(tasks) List<Task>
         +filter_by_constraints(tasks, available_minutes) List<Task>
         +explain_plan(schedule) String
+        +detect_conflicts(schedules) List<String>
     }
 
     class DailySchedule {

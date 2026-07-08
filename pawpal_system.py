@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+_STATUS_ORDER = {"pending": 0, "in progress": 1, "completed": 2}
+SORT_KEYS = ("priority", "preferred_time", "status")
 _TIME_FORMAT = "%H:%M"
 _DATE_FORMAT = "%Y-%m-%d"
 _RECURRENCE_ADVANCE = {"daily": timedelta(days=1), "weekly": timedelta(weeks=1)}
@@ -101,6 +103,7 @@ class Task:
 	constraints: list[str] = field(default_factory=list)
 	pet: Pet | None = None
 	due_date: str | None = None
+	preferred_time: str | None = None
 
 	def assign_pet(self, pet: Pet) -> None:
 		"""Assign this task to a pet."""
@@ -135,6 +138,7 @@ class Task:
 			completion_status="Pending",
 			constraints=list(self.constraints),
 			due_date=next_date.strftime(_DATE_FORMAT),
+			preferred_time=self.preferred_time,
 		)
 		if self.pet is not None:
 			next_task.assign_pet(self.pet)
@@ -163,16 +167,43 @@ class Scheduler:
 		return schedules
 
 	def _schedule_pet(self, pet: Pet, tasks: list[Task], available_minutes: int) -> DailySchedule:
-		feasible = self.filter_by_constraints(tasks, available_minutes)
+		active_tasks = [task for task in tasks if task.completion_status.lower() != "completed"]
+		feasible = self.filter_by_constraints(active_tasks, available_minutes)
 		feasible_ids = {id(task) for task in feasible}
-		ordered = self.sort_tasks(feasible)
+		unscheduled: list[Task] = [task for task in active_tasks if id(task) not in feasible_ids]
+
+		pinned: list[tuple[datetime, Task]] = sorted(
+			(
+				(start, task)
+				for task in feasible
+				if (start := self._preferred_start(task)) is not None
+			),
+			key=lambda pair: pair[0],
+		)
+		unpinned = self.sort_tasks([task for task in feasible if self._preferred_start(task) is None])
 
 		entries: list[ScheduleEntry] = []
-		unscheduled: list[Task] = [task for task in tasks if id(task) not in feasible_ids]
 		minutes_used = 0
 		clock = _parse_time(self.day_start)
 
-		for task in ordered:
+		for start, task in pinned:
+			if minutes_used + task.duration > available_minutes:
+				unscheduled.append(task)
+				continue
+
+			end = start + timedelta(minutes=task.duration)
+
+			entries.append(
+				ScheduleEntry(
+					task=task,
+					start_time=_format_time(start),
+					end_time=_format_time(end),
+					reason_selected=f"preferred_time={task.preferred_time}",
+				)
+			)
+			minutes_used += task.duration
+
+		for task in unpinned:
 			if minutes_used + task.duration > available_minutes:
 				unscheduled.append(task)
 				continue
@@ -191,6 +222,8 @@ class Scheduler:
 			minutes_used += task.duration
 			clock = end
 
+		entries.sort(key=lambda entry: _parse_time(entry.start_time))
+
 		date_str = datetime.now().strftime("%Y-%m-%d")
 		return DailySchedule(
 			schedule_id=f"{pet.pet_id}-{date_str}",
@@ -202,23 +235,71 @@ class Scheduler:
 			unscheduled_tasks=unscheduled,
 		)
 
-	def sort_tasks(self, tasks: list[Task]) -> list[Task]:
-		"""Sort tasks by scheduling priority."""
-		return sorted(
-			tasks,
-			key=lambda task: (
-				_PRIORITY_ORDER.get(task.priority.lower(), len(_PRIORITY_ORDER)),
-				task.duration,
-			),
+	@staticmethod
+	def _preferred_start(task: Task) -> datetime | None:
+		if not task.preferred_time:
+			return None
+		try:
+			return _parse_time(task.preferred_time)
+		except ValueError:
+			return None
+
+	def detect_conflicts(self, schedules: list[DailySchedule]) -> list[str]:
+		"""Scan schedules for entries that overlap in time, same pet or across pets. Returns warning messages, never raises."""
+		warnings: list[str] = []
+		slots = [(schedule, entry) for schedule in schedules for entry in schedule.entries]
+
+		for index, (schedule_a, entry_a) in enumerate(slots):
+			for schedule_b, entry_b in slots[index + 1 :]:
+				if schedule_a.date != schedule_b.date:
+					continue
+				if self._entries_overlap(entry_a, entry_b):
+					warnings.append(self._conflict_message(schedule_a, entry_a, schedule_b, entry_b))
+
+		return warnings
+
+	@staticmethod
+	def _entries_overlap(a: ScheduleEntry, b: ScheduleEntry) -> bool:
+		start_a, end_a = _parse_time(a.start_time), _parse_time(a.end_time)
+		start_b, end_b = _parse_time(b.start_time), _parse_time(b.end_time)
+		return start_a < end_b and start_b < end_a
+
+	@staticmethod
+	def _conflict_message(schedule_a: DailySchedule, entry_a: ScheduleEntry, schedule_b: DailySchedule, entry_b: ScheduleEntry) -> str:
+		pet_a = schedule_a.pet.name if schedule_a.pet else "a pet"
+		pet_b = schedule_b.pet.name if schedule_b.pet else "a pet"
+		task_a = entry_a.task.task_type if entry_a.task else "task"
+		task_b = entry_b.task.task_type if entry_b.task else "task"
+		scope = "same pet" if schedule_a.pet is not None and schedule_a.pet is schedule_b.pet else "different pets"
+		return (
+			f"Conflict ({scope}): {pet_a}'s {task_a} ({entry_a.start_time}-{entry_a.end_time}) "
+			f"overlaps with {pet_b}'s {task_b} ({entry_b.start_time}-{entry_b.end_time})"
 		)
+
+	def sort_tasks(self, tasks: list[Task], by: str = "priority") -> list[Task]:
+		"""Sort tasks by 'priority' (default), 'preferred_time', or 'status'."""
+		if by == "preferred_time":
+			return sorted(tasks, key=self._preferred_time_sort_key)
+		if by == "status":
+			return sorted(tasks, key=self._status_sort_key)
+		return sorted(tasks, key=self._priority_sort_key)
+
+	@staticmethod
+	def _priority_sort_key(task: Task) -> tuple[int, int]:
+		return (_PRIORITY_ORDER.get(task.priority.lower(), len(_PRIORITY_ORDER)), task.duration)
+
+	def _preferred_time_sort_key(self, task: Task) -> tuple[int, datetime]:
+		start = self._preferred_start(task)
+		return (0, start) if start is not None else (1, datetime.max)
+
+	@staticmethod
+	def _status_sort_key(task: Task) -> tuple[int, str]:
+		status = task.completion_status.lower()
+		return (_STATUS_ORDER.get(status, len(_STATUS_ORDER)), status)
 
 	def filter_by_constraints(self, tasks: list[Task], available_minutes: int) -> list[Task]:
 		"""Filter tasks that fit within the available minutes and their constraints."""
-		return [
-			task
-			for task in tasks
-			if task.completion_status.lower() != "completed" and task.duration <= available_minutes
-		]
+		return [task for task in tasks if task.duration <= available_minutes]
 
 	def explain_plan(self, schedule: DailySchedule) -> str:
 		"""Return a human-readable explanation of the schedule."""

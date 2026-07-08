@@ -1,8 +1,21 @@
+from datetime import datetime
+
 import streamlit as st
 
-from pawpal_system import Owner, Pet, Task, Scheduler
+from pawpal_system import Owner, Pet, Task, Scheduler, SORT_KEYS
+
+SORT_LABELS = {"priority": "Priority", "preferred_time": "Preferred Time", "status": "Completion Status"}
 
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
+
+
+def _is_valid_time(value: str) -> bool:
+    """Check that value parses as an HH:MM time."""
+    try:
+        datetime.strptime(value, "%H:%M")
+        return True
+    except ValueError:
+        return False
 
 
 def init_state() -> None:
@@ -30,12 +43,15 @@ def add_owner_dialog() -> None:
     last_name = st.text_input("Last name")
     phone = st.text_input("Phone number")
     address = st.text_input("Address")
-    if st.button("Save") and first_name and last_name:
-        owner_id = f"owner-{len(st.session_state.owners) + 1}"
-        owner = Owner(owner_id=owner_id, first_name=first_name, last_name=last_name, phone_number=phone, address=address)
-        st.session_state.owners.append(owner)
-        st.session_state.selected_owner_id = owner_id
-        st.rerun()
+    if st.button("Save"):
+        if not first_name or not last_name:
+            st.error("First name and last name are required.")
+        else:
+            owner_id = f"owner-{len(st.session_state.owners) + 1}"
+            owner = Owner(owner_id=owner_id, first_name=first_name, last_name=last_name, phone_number=phone, address=address)
+            st.session_state.owners.append(owner)
+            st.session_state.selected_owner_id = owner_id
+            st.rerun()
 
 
 def render_sidebar() -> None:
@@ -88,13 +104,16 @@ def add_pet_dialog(owner: Owner) -> None:
         options=["Black", "White", "Brown", "Golden", "Gray", "Orange", "Cream", "Spotted", "Brindle"],
         selection_mode="multi",
     )
-    if st.button("Save") and name:
-        pet_id = f"{owner.owner_id}-pet-{len(owner.pets) + 1}"
-        pet = Pet(pet_id=pet_id, name=name, breed=breed, weight=weight, colors=colors or [])
-        owner.add_pet(pet)
-        st.session_state.tasks_by_pet.setdefault(pet_id, [])
-        st.session_state.selected_pet_id = pet_id
-        st.rerun()
+    if st.button("Save"):
+        if not name:
+            st.error("Pet name is required.")
+        else:
+            pet_id = f"{owner.owner_id}-pet-{len(owner.pets) + 1}"
+            pet = Pet(pet_id=pet_id, name=name, breed=breed, weight=weight, colors=colors or [])
+            owner.add_pet(pet)
+            st.session_state.tasks_by_pet.setdefault(pet_id, [])
+            st.session_state.selected_pet_id = pet_id
+            st.rerun()
 
 
 @st.dialog("Edit pet")
@@ -109,12 +128,15 @@ def edit_pet_dialog(owner: Owner, pet_id: str) -> None:
         selection_mode="multi",
         default=existing.colors,
     )
-    if st.button("Save") and name:
-        updated_pet = Pet(pet_id=pet_id, name=name, breed=breed, weight=int(weight), colors=colors or [])
-        for task in list(existing.tasks):
-            task.assign_pet(updated_pet)
-        owner.edit_pet(pet_id, updated_pet)
-        st.rerun()
+    if st.button("Save"):
+        if not name:
+            st.error("Pet name is required.")
+        else:
+            updated_pet = Pet(pet_id=pet_id, name=name, breed=breed, weight=int(weight), colors=colors or [])
+            for task in list(existing.tasks):
+                task.assign_pet(updated_pet)
+            owner.edit_pet(pet_id, updated_pet)
+            st.rerun()
 
 
 def render_pet_section(owner: Owner) -> None:
@@ -168,22 +190,29 @@ def add_task_dialog(owner: Owner) -> None:
         frequency = st.selectbox("Frequency", ["Daily", "Weekly", "Monthly"])
 
     constraints = st.text_input("Constraints (comma-separated)")
+    preferred_time = st.text_input("Preferred time (HH:MM, optional)")
     if st.button("Save"):
-        existing = st.session_state.tasks_by_pet[pet_id]
-        task_id = f"{pet_id}-task-{len(existing) + 1}"
-        task = Task(
-            task_id=task_id,
-            task_type=task_type,
-            duration=int(duration),
-            priority=priority,
-            is_recurring=is_recurring,
-            frequency=frequency if is_recurring else "",
-            completion_status="Pending",
-            constraints=[c.strip() for c in constraints.split(",") if c.strip()],
-        )
-        task.assign_pet(pet)
-        existing.append(task)
-        st.rerun()
+        if not task_type:
+            st.error("Task type is required.")
+        elif preferred_time and not _is_valid_time(preferred_time):
+            st.error("Preferred time must be in HH:MM format (e.g. 09:00).")
+        else:
+            existing = st.session_state.tasks_by_pet[pet_id]
+            task_id = f"{pet_id}-task-{len(existing) + 1}"
+            task = Task(
+                task_id=task_id,
+                task_type=task_type,
+                duration=int(duration),
+                priority=priority,
+                is_recurring=is_recurring,
+                frequency=frequency if is_recurring else "",
+                completion_status="Pending",
+                constraints=[c.strip() for c in constraints.split(",") if c.strip()],
+                preferred_time=preferred_time or None,
+            )
+            task.assign_pet(pet)
+            existing.append(task)
+            st.rerun()
 
 
 @st.dialog("Edit task")
@@ -206,22 +235,29 @@ def edit_task_dialog(owner: Owner, pet_id: str, task_id: str) -> None:
         index=frequency_options.index(existing.frequency) if existing.frequency in frequency_options else 0,
     )
     constraints = st.text_input("Constraints (comma-separated)", value=", ".join(existing.constraints))
+    preferred_time = st.text_input("Preferred time (HH:MM, optional)", value=existing.preferred_time or "")
     if st.button("Save"):
-        updated_task = Task(
-            task_id=task_id,
-            task_type=task_type,
-            duration=int(duration),
-            priority=priority,
-            is_recurring=is_recurring,
-            frequency=frequency if is_recurring else "",
-            completion_status=existing.completion_status,
-            constraints=[c.strip() for c in constraints.split(",") if c.strip()],
-        )
-        owner.edit_task(pet_id, task_id, updated_task)
-        st.session_state.tasks_by_pet[pet_id] = [
-            updated_task if t.task_id == task_id else t for t in st.session_state.tasks_by_pet[pet_id]
-        ]
-        st.rerun()
+        if not task_type:
+            st.error("Task type is required.")
+        elif preferred_time and not _is_valid_time(preferred_time):
+            st.error("Preferred time must be in HH:MM format (e.g. 09:00).")
+        else:
+            updated_task = Task(
+                task_id=task_id,
+                task_type=task_type,
+                duration=int(duration),
+                priority=priority,
+                is_recurring=is_recurring,
+                frequency=frequency if is_recurring else "",
+                completion_status=existing.completion_status,
+                constraints=[c.strip() for c in constraints.split(",") if c.strip()],
+                preferred_time=preferred_time or None,
+            )
+            owner.edit_task(pet_id, task_id, updated_task)
+            st.session_state.tasks_by_pet[pet_id] = [
+                updated_task if t.task_id == task_id else t for t in st.session_state.tasks_by_pet[pet_id]
+            ]
+            st.rerun()
 
 
 def render_task_section(owner: Owner) -> None:
@@ -249,22 +285,34 @@ def render_task_section(owner: Owner) -> None:
         for t in st.session_state.tasks_by_pet.get(p.pet_id, [])
     ]
 
-    col1, col2 = st.columns([1, 1])
+    st.session_state.setdefault("task_sort_by", "priority")
+
+    col1, col2, col3 = st.columns([1, 1.4, 1])
     with col1:
         if st.button("+ Add task"):
             add_task_dialog(owner)
     with col2:
+        sort_label = st.selectbox(
+            "Sort by",
+            options=[SORT_LABELS[key] for key in SORT_KEYS],
+            index=SORT_KEYS.index(st.session_state.task_sort_by),
+            label_visibility="collapsed",
+        )
+    with col3:
         if st.button("Sort tasks"):
-            scheduler = Scheduler(day_start=st.session_state.day_start, day_end=st.session_state.day_end)
-            for pet in owner.pets:
-                st.session_state.tasks_by_pet[pet.pet_id] = scheduler.sort_tasks(
-                    st.session_state.tasks_by_pet.get(pet.pet_id, [])
-                )
+            st.session_state.task_sort_by = next(key for key in SORT_KEYS if SORT_LABELS[key] == sort_label)
             st.rerun()
 
     if not filtered_tasks:
         st.info("No tasks yet.")
         return
+
+    # Sort the flattened cross-pet list directly, rather than sorting each pet's
+    # tasks independently and concatenating (which doesn't yield a single global order).
+    scheduler = Scheduler(day_start=st.session_state.day_start, day_end=st.session_state.day_end)
+    sorted_tasks = scheduler.sort_tasks([t for _, t in filtered_tasks], by=st.session_state.task_sort_by)
+    order = {id(t): index for index, t in enumerate(sorted_tasks)}
+    filtered_tasks = sorted(filtered_tasks, key=lambda pt: order[id(pt[1])])
 
     table_rows = [
         {
@@ -274,6 +322,7 @@ def render_task_section(owner: Owner) -> None:
             "Priority": t.priority,
             "Recurring": t.is_recurring,
             "Frequency": t.frequency,
+            "Preferred Time": t.preferred_time or "",
             "Status": t.completion_status,
             "Constraints": ", ".join(t.constraints),
         }
@@ -347,6 +396,9 @@ def render_schedule_section(owner: Owner) -> None:
     schedules = st.session_state.schedules
     if not schedules:
         return
+
+    for conflict in scheduler.detect_conflicts(schedules):
+        st.warning(conflict)
 
     for schedule in schedules:
         pet_name = schedule.pet.name if schedule.pet else "Unknown pet"

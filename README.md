@@ -85,8 +85,8 @@ Sample test output:
 
 Describe your app in numbered steps so a reader can follow along without watching a video:
 
-1. <!-- Describe this step -->
-2. <!-- Describe this step -->
+1. Click "+Add Owner" and fill in necessary owner's information
+2. Click "+Add Pet" and fill in necessary pet's information. Multiple pets are allowed.
 3. <!-- Describe this step -->
 4. <!-- Describe this step -->
 5. <!-- Add more steps as needed -->

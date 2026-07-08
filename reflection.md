@@ -16,8 +16,7 @@ Claude gave me some helpful suggestions by adding two more entities (DailySchedu
 
 **a. Constraints and priorities**
 
-- What constraints does your scheduler consider (for example: time, priority, preferences)?
-- How did you decide which constraints mattered most?
+My scheduler considers priority and preferred start time as the factors that matter most when generating schedules. The preferred start time is also the deciding factor that helps my Scheduler detect task conflicts.
 
 **b. Tradeoffs**
 
