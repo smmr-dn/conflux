@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 
 _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 _TIME_FORMAT = "%H:%M"
+_DATE_FORMAT = "%Y-%m-%d"
+_RECURRENCE_ADVANCE = {"daily": timedelta(days=1), "weekly": timedelta(weeks=1)}
 
 
 def _parse_time(value: str) -> datetime:
@@ -52,6 +54,25 @@ class Owner:
 			raise ValueError(f"No pet with id {pet_id!r} for this owner")
 		task.assign_pet(pet)
 
+	def edit_task(self, pet_id: str, task_id: str, updated_task: Task) -> None:
+		"""Edit an existing task on one of this owner's pets."""
+		pet = self.get_pet(pet_id)
+		if pet is None:
+			raise ValueError(f"No pet with id {pet_id!r} for this owner")
+		for index, task in enumerate(pet.tasks):
+			if task.task_id == task_id:
+				updated_task.pet = pet
+				pet.tasks[index] = updated_task
+				return
+		raise ValueError(f"No task with id {task_id!r} for pet {pet_id!r}")
+
+	def delete_task(self, pet_id: str, task_id: str) -> None:
+		"""Delete a task from one of this owner's pets."""
+		pet = self.get_pet(pet_id)
+		if pet is None:
+			raise ValueError(f"No pet with id {pet_id!r} for this owner")
+		pet.tasks = [task for task in pet.tasks if task.task_id != task_id]
+
 
 @dataclass
 class Pet:
@@ -79,6 +100,7 @@ class Task:
 	completion_status: str
 	constraints: list[str] = field(default_factory=list)
 	pet: Pet | None = None
+	due_date: str | None = None
 
 	def assign_pet(self, pet: Pet) -> None:
 		"""Assign this task to a pet."""
@@ -87,6 +109,36 @@ class Task:
 		self.pet = pet
 		if not any(t is self for t in pet.tasks):
 			pet.tasks.append(self)
+
+	def mark_complete(self) -> Task | None:
+		"""Mark this task completed, spawning the next occurrence if it recurs daily/weekly."""
+		self.completion_status = "Completed"
+		return self._spawn_next_occurrence()
+
+	def _spawn_next_occurrence(self) -> Task | None:
+		if not self.is_recurring:
+			return None
+		advance = _RECURRENCE_ADVANCE.get(self.frequency.lower())
+		if advance is None:
+			return None
+
+		base_date = datetime.strptime(self.due_date, _DATE_FORMAT) if self.due_date else datetime.now()
+		next_date = base_date + advance
+
+		next_task = Task(
+			task_id=f"{self.task_id}-{next_date.strftime(_DATE_FORMAT)}",
+			task_type=self.task_type,
+			duration=self.duration,
+			priority=self.priority,
+			is_recurring=self.is_recurring,
+			frequency=self.frequency,
+			completion_status="Pending",
+			constraints=list(self.constraints),
+			due_date=next_date.strftime(_DATE_FORMAT),
+		)
+		if self.pet is not None:
+			next_task.assign_pet(self.pet)
+		return next_task
 
 
 @dataclass
