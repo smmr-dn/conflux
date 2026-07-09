@@ -44,15 +44,7 @@ pip install -r requirements.txt
 
 ## 🖥️ Sample Output
 
-Paste a sample of your app's CLI or Streamlit output here so a reader can see what a generated plan looks like:
-
-```
-# e.g.:
-# Daily plan for Biscuit (Golden Retriever):
-#   08:00 — Morning walk (30 min) [priority: high]
-#   09:00 — Feeding (10 min) [priority: high]
-#   ...
-```
+![alt text](sample_output.png)
 
 ## 🧪 Testing PawPal+
 
@@ -64,31 +56,23 @@ pytest
 pytest --cov
 ```
 
-Sample test output:
-
-```
-# Paste your pytest output here
-```
+![alt text](test_output.png)
 
 ## 📐 Smarter Scheduling
 
-> Fill in once you've implemented scheduling logic.
-
 | Feature | Method(s) | Notes |
 |---------|-----------|-------|
-| Task sorting | | e.g., by priority, duration |
-| Filtering | | e.g., skip tasks if time runs out |
-| Conflict handling | | e.g., overlapping time slots |
-| Recurring tasks | | e.g., daily vs. weekly |
+| Task sorting | `Scheduler.sort_tasks(tasks, by=...)` | Sorts by `"priority"` (default, then duration as tiebreaker), `"preferred_time"` (chronological, unset times last), or `"status"` (Pending before Completed) |
+| Filtering | `Scheduler.filter_by_constraints`, `Scheduler._schedule_pet` | Completed tasks are dropped before scheduling entirely; remaining tasks that don't fit the pet's remaining time budget land in `unscheduled_tasks` instead of being silently dropped |
+| Conflict handling | `Scheduler.detect_conflicts(schedules)` | Compares every pair of scheduled entries for overlapping time ranges, same pet or across pets, and returns human-readable warning strings instead of raising |
+| Recurring tasks | `Task.mark_complete()` | Marking a `"daily"` or `"weekly"` task complete automatically spawns the next occurrence (same pet, priority, preferred time) as a new `Pending` task |
 
 ## 📸 Demo Walkthrough
 
 Describe your app in numbered steps so a reader can follow along without watching a video:
 
-1. Click "+Add Owner" and fill in necessary owner's information
-2. Click "+Add Pet" and fill in necessary pet's information. Multiple pets are allowed.
-3. <!-- Describe this step -->
-4. <!-- Describe this step -->
-5. <!-- Add more steps as needed -->
-
-**Screenshot or video** *(optional)*: <!-- Insert a screenshot or link to a demo video here -->
+1. Click "+Add owner" and fill in necessary owner's information
+2. Click "+Add pet" and fill in necessary pet's information. Multiple pets are allowed.
+3. Click "+Add task" and fill in necessary task information.
+4. Each task and pet can be edited, deleted or marked as complete.
+5. Click "Generate schedule" to see the daily schedule for each pet.

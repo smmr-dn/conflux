@@ -20,13 +20,13 @@ def _is_valid_time(value: str) -> bool:
 
 def init_state() -> None:
     """Set up default session state containers."""
-    st.session_state.setdefault("owners", [])  # list of {"id", "name", "phone", "address"}
+    st.session_state.setdefault("owners", [])
     st.session_state.setdefault("selected_owner_id", None)
     st.session_state.setdefault("selected_pet_id", None)
-    st.session_state.setdefault("tasks_by_pet", {})  # pet_id -> list of task dicts
+    st.session_state.setdefault("tasks_by_pet", {})
     st.session_state.setdefault("day_start", "08:00")
     st.session_state.setdefault("day_end", "21:00")
-    st.session_state.setdefault("schedules", None)  # placeholder for generated plan
+    st.session_state.setdefault("schedules", None)
 
 
 def get_selected_owner() -> Owner | None:
@@ -181,7 +181,7 @@ def add_task_dialog(owner: Owner) -> None:
     )
     pet = next(p for p in owner.pets if p.pet_id == pet_id)
 
-    task_type = st.text_input("Task type", value="walk")
+    task_type = st.text_input("Task type", value="Walk")
     duration = st.number_input("Duration (minutes)", min_value=1, max_value=240, value=20)
     priority = st.selectbox("Priority", ["Low", "Medium", "High"], index=2)
     is_recurring = st.checkbox("Recurring")
@@ -189,8 +189,9 @@ def add_task_dialog(owner: Owner) -> None:
     if is_recurring:
         frequency = st.selectbox("Frequency", ["Daily", "Weekly", "Monthly"])
 
-    constraints = st.text_input("Constraints (comma-separated)")
     preferred_time = st.text_input("Preferred time (HH:MM, optional)")
+    constraints = st.text_input("Constraints (comma-separated)")
+    
     if st.button("Save"):
         if not task_type:
             st.error("Task type is required.")
