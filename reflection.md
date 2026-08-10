@@ -10,6 +10,8 @@ My initial UML design consists of the core entities which are Owner, Pet, Task, 
 
 Claude gave me some helpful suggestions by adding two more entities (DailyScheduler and SchedulEntry) for my existing methods and their return type such as passing task into Owner.add_task(pet_id, task) or updated_pet into Owner.edit_pet(pet_id, updated_pet). It also extended Task to support real scheduling constraints: earliest_start, latest_end, is_recurring, and recurrence_rule. For relationship, Claude suggested adding more explicit relationships that are Scheduler uses Task, creates DailySchedule, DailySchedule contains ScheduleEntry, and ScheduleEntry references Task.
 
+Later on I added a fourth entity, `ScheduleAgent`, once detecting conflicts stopped being enough — it wraps a `Scheduler` and actively resolves the conflicts `detect_conflicts()` flags instead of just reporting them (see 2b).
+
 ---
 
 ## 2. Scheduling Logic and Tradeoffs
@@ -20,9 +22,17 @@ My scheduler considers priority and preferred start time as the factors that mat
 
 **b. Tradeoffs**
 
-One tradeoff: `Scheduler._schedule_pet` gives every pet its own clock that starts fresh at `day_start`, rather than scheduling all pets against one shared timeline. This means two pets' tasks can legitimately land at the same wall-clock time. Rather than building a solver that prevents this upfront (which would need to know things like "can the owner actually do two things at once"), I let it happen and instead added `detect_conflicts()` to flag overlaps — same pet or across pets — as warnings after the fact.
+One tradeoff: `Scheduler.create_daily_plan` walks a single clock across the owner's pets in order — one caretaker, one day — so the second pet's tasks pick up where the first pet's left off instead of each pet getting its own fresh `day_start`-to-`day_end` window. I originally had each pet scheduled against its own window, which was simpler but unrealistic: it implicitly assumed the owner (or however many hands are actually doing the caretaking) could do two pets' tasks in parallel. Sharing one clock is more honest about that constraint, but it also means pet order now matters — whichever pet is scheduled first gets first claim on the day's early minutes.
+
+Even with a shared clock, preferred-time tasks are still pinned to their requested slot rather than the running clock, so two pets can still legitimately want the same slot. Rather than building a solver that prevents this upfront, I let it happen and added `detect_conflicts()` to flag overlaps — same pet or across pets — as warnings after the fact.
 
 This is reasonable for the scenario because the scheduler doesn't actually know the owner's real-world capacity (multiple people in the household, a dog walker, etc.), so hard-blocking overlaps would be presumptuous. Surfacing them as a warning instead keeps the scheduler simple and lets the owner make the final call.
+
+**c. From detection to resolution**
+
+Flagging conflicts turned out to be only half the job — the owner still had to manually re-time or drop a task every time one came up. I added `ScheduleAgent.build_resolved_plan()` to close that loop: it runs `create_daily_plan`, then repeatedly takes the first structured conflict pair from `find_conflict_pairs()` and resolves it — the lower-priority (or, at equal priority, the later/floating) task gets bumped to start right after the winner ends, or dropped to `unscheduled_tasks` if bumping it would run past `day_end`.
+
+The loop is bounded by a `max_attempts` guardrail (default 3): each iteration fixes at most one conflict pair, so it's a plain bounded loop rather than "resolve until clean," and it terminates on attempt count alone — no pathological input can make it spin forever. The tradeoff is that it isn't complete: if there are more independent conflict pairs than `max_attempts`, it gives up with some genuinely unresolved (the caller — `app.py` — still runs `detect_conflicts()` afterward and shows whatever's left as warnings). I picked "resolve up to N, then surface the remainder" over either raising an unbounded number of resolution attempts or trying to solve all conflicts optimally in one pass, since the owner is still the backstop either way.
 
 ---
 
@@ -44,19 +54,21 @@ For sorting, I first asked Claude to implement the method for me with different 
 
 **a. What you tested**
 
-`test_pawpal_system.py` has 31 tests covering:
+`test_pawpal_system.py` has 41 tests covering:
 
 - **CRUD**: adding/editing/deleting pets and tasks on `Owner`, including the error paths (missing pet/task ID), and `assign_pet` moving a task between pets.
 - **Recurrence**: `mark_complete()` for non-recurring, daily, and weekly tasks (correct next date, `Pending` status, and that the spawned task keeps the same pet and preferred time), plus an unrecognized frequency correctly spawning nothing.
 - **Sorting**: all three `sort_tasks` keys (priority, preferred_time, status) and the fallback for an unrecognized key.
-- **Scheduling**: sequential placement, the `day_end < day_start` error, completed tasks being excluded entirely (not just skipped-and-shown-as-unscheduled), tasks that don't fit landing in `unscheduled_tasks`, preferred-time pinning, graceful handling of an invalid time string, and multiple pets each getting their own day window.
-- **Conflict detection**: same-pet overlaps, cross-pet overlaps, the no-overlap case, and an empty schedule list.
+- **Scheduling**: sequential placement, the `day_end < day_start` error, completed tasks being excluded entirely (not just skipped-and-shown-as-unscheduled), tasks that don't fit landing in `unscheduled_tasks`, preferred-time pinning, graceful handling of an invalid time string, and multiple pets sharing one running clock across the day rather than each getting a fresh window.
+- **Conflict detection**: same-pet overlaps, cross-pet overlaps, the no-overlap case, and an empty schedule list — plus `find_conflict_pairs`, the structured (non-string) version `ScheduleAgent` consumes, covering the same overlap/no-overlap/empty-list cases.
+- **`DailySchedule.remove_entry`**: totals and `remaining_minutes` update correctly, and a task already in `unscheduled_tasks` isn't duplicated — this mirrors `add_entry`, so it gets the same scrutiny.
+- **Conflict resolution (`ScheduleAgent.build_resolved_plan`)**: a no-conflict plan passes through untouched; a lower-priority task gets bumped after a higher-priority one; at equal priority, a pinned (preferred-time) task wins over a floating one; a bumped task that would run past `day_end` gets dropped to `unscheduled_tasks` instead, with a log entry saying so; and — the `max_attempts` guardrail — passing `max_attempts=0` gives up immediately with an empty log and the conflict still reported by `detect_conflicts()`, rather than resolving anyway or raising.
 
 These mattered because several of them are regression tests for real bugs found during development — e.g. the cross-pet sort not actually producing a global order, and completed tasks incorrectly showing up in the "Could not fit" message instead of being dropped outright. Without a test pinning down the correct behavior, either bug could have silently come back.
 
 **b. Confidence**
 
-I am 80% confident with the scheduler with the help of Claude. If I had more time, I would test more on the edge cases: a day window that spans midnight, two tasks with duplicate `task_id`s, a weekly recurrence spawned right at a month/year boundary, and behavior with a very large number of tasks (the conflict detector is O(n²) over schedule entries).
+I am 80% confident with the scheduler with the help of Claude. If I had more time, I would test more on the edge cases: a day window that spans midnight, two tasks with duplicate `task_id`s, a weekly recurrence spawned right at a month/year boundary, behavior with a very large number of tasks (the conflict detector is O(n²) over schedule entries), and a scenario with more independent conflict pairs than `build_resolved_plan`'s default `max_attempts=3` — right now each attempt only resolves the first pair `find_conflict_pairs()` returns, so I haven't actually proven what the plan looks like when the owner has, say, five simultaneous conflicts instead of one or two.
 
 ---
 

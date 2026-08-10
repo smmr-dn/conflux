@@ -49,6 +49,13 @@ classDiagram
         +filter_by_constraints(tasks, available_minutes) List<Task>
         +explain_plan(schedule) String
         +detect_conflicts(schedules) List<String>
+        +find_conflict_pairs(schedules) List<Tuple<DailySchedule, ScheduleEntry, DailySchedule, ScheduleEntry>>
+    }
+
+    class ScheduleAgent {
+        +Scheduler scheduler
+        +build_resolved_plan(owner, max_attempts) Tuple<List<DailySchedule>, List<String>>
+        +resolve_conflicts(conflict_pair, log) void
     }
 
     class DailySchedule {
@@ -60,6 +67,7 @@ classDiagram
         +Int remaining_minutes
         +List<Task> unscheduled_tasks
         +add_entry(entry) void
+        +remove_entry(entry) void
     }
 
     class ScheduleEntry {
@@ -76,3 +84,6 @@ classDiagram
     Scheduler ..> DailySchedule : creates
     DailySchedule "1" --> "*" ScheduleEntry : contains
     ScheduleEntry --> Task : schedules
+    ScheduleAgent "1" --> "1" Scheduler : delegates to
+    ScheduleAgent ..> DailySchedule : resolves conflicts on
+    ScheduleAgent ..> ScheduleEntry : reschedules / removes

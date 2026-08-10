@@ -151,7 +151,9 @@ class Scheduler:
 	day_end: str = "21:00"
 
 	def create_daily_plan(self, owner: Owner) -> list[DailySchedule]:
-		"""Build a daily schedule per pet, sharing the scheduler's day window across the owner's pets in order."""
+		"""Build a daily schedule per pet, walking a single clock across the owner's pets in
+		order: one caretaker, one day, so the second pet's tasks pick up where the first
+		pet's left off rather than re-starting at day_start with a smaller budget."""
 		available_minutes = int((_parse_time(self.day_end) - _parse_time(self.day_start)).total_seconds() // 60)
 		if available_minutes <= 0:
 			raise ValueError(f"day_end ({self.day_end!r}) must be after day_start ({self.day_start!r})")
@@ -160,13 +162,14 @@ class Scheduler:
 		remaining_minutes = available_minutes
 
 		for pet in owner.pets:
-			schedule = self._schedule_pet(pet, pet.get_tasks(), remaining_minutes)
+			elapsed_minutes = available_minutes - remaining_minutes
+			schedule = self._schedule_pet(pet, pet.get_tasks(), remaining_minutes, elapsed_minutes)
 			schedules.append(schedule)
 			remaining_minutes -= schedule.total_minutes_used
 
 		return schedules
 
-	def _schedule_pet(self, pet: Pet, tasks: list[Task], available_minutes: int) -> DailySchedule:
+	def _schedule_pet(self, pet: Pet, tasks: list[Task], available_minutes: int, elapsed_minutes: int = 0) -> DailySchedule:
 		active_tasks = [task for task in tasks if task.completion_status.lower() != "completed"]
 		feasible = self.filter_by_constraints(active_tasks, available_minutes)
 		feasible_ids = {id(task) for task in feasible}
@@ -184,7 +187,7 @@ class Scheduler:
 
 		entries: list[ScheduleEntry] = []
 		minutes_used = 0
-		clock = _parse_time(self.day_start)
+		clock = _parse_time(self.day_start) + timedelta(minutes=elapsed_minutes)
 
 		for start, task in pinned:
 			if minutes_used + task.duration > available_minutes:
@@ -245,18 +248,31 @@ class Scheduler:
 			return None
 
 	def detect_conflicts(self, schedules: list[DailySchedule]) -> list[str]:
-		"""Scan schedules for entries that overlap in time, same pet or across pets. Returns warning messages, never raises."""
 		warnings: list[str] = []
+		conflict_pairs = self.find_conflict_pairs(schedules)
+
+		for (schedule_a, entry_a, schedule_b, entry_b) in conflict_pairs:
+			warnings.append(self._conflict_message(schedule_a, entry_a, schedule_b, entry_b))
+
+		return warnings
+
+	def find_conflict_pairs(self, schedules: list[DailySchedule]) -> list[tuple[DailySchedule, ScheduleEntry, DailySchedule, ScheduleEntry]]:
 		slots = [(schedule, entry) for schedule in schedules for entry in schedule.entries]
 
+		if(len(slots) == 0):
+			return [] 
+
+		conflict_pairs = []
+		
 		for index, (schedule_a, entry_a) in enumerate(slots):
 			for schedule_b, entry_b in slots[index + 1 :]:
 				if schedule_a.date != schedule_b.date:
 					continue
 				if self._entries_overlap(entry_a, entry_b):
-					warnings.append(self._conflict_message(schedule_a, entry_a, schedule_b, entry_b))
+					conflict_pairs.append((schedule_a, entry_a, schedule_b, entry_b))
 
-		return warnings
+		return conflict_pairs
+
 
 	@staticmethod
 	def _entries_overlap(a: ScheduleEntry, b: ScheduleEntry) -> bool:
@@ -319,6 +335,72 @@ class Scheduler:
 
 		return "\n".join(lines)
 
+@dataclass
+class ScheduleAgent:
+	scheduler: Scheduler
+
+	def build_resolved_plan(self, owner: Owner, max_attempts=3) -> tuple[list[DailySchedule], list[str]]:
+		plans = self.scheduler.create_daily_plan(owner)
+		structured_conflicts = self.scheduler.find_conflict_pairs(plans)
+		log: list[str] = []
+
+		if not structured_conflicts:
+			return plans, log
+
+		attempts = 0
+
+		while structured_conflicts and attempts < max_attempts:
+			self.resolve_conflicts(structured_conflicts[0], log)
+			structured_conflicts = self.scheduler.find_conflict_pairs(plans)
+			attempts += 1
+
+		return plans, log
+
+
+	def resolve_conflicts(self, conflict_pair: tuple[DailySchedule, ScheduleEntry, DailySchedule, ScheduleEntry], log: list[str]) -> None:
+		(schedule_a, entry_a, schedule_b, entry_b)  = conflict_pair
+
+		if not entry_a.task or not entry_b.task:
+			return
+
+		resolution_key_a = self._resolution_key(entry_a.task)
+		resolution_key_b = self._resolution_key(entry_b.task)
+
+		winner_entry = entry_a if resolution_key_a < resolution_key_b else entry_b
+		loser_entry = entry_b if resolution_key_a < resolution_key_b else entry_a
+
+		if not loser_entry.task or not winner_entry.task:
+			return
+
+		new_start = _parse_time(winner_entry.end_time)
+		new_end = new_start + timedelta(minutes=loser_entry.task.duration)
+
+		if new_end > _parse_time(self.scheduler.day_end):
+			loser_schedule = schedule_a if loser_entry is entry_a else schedule_b
+			loser_schedule.remove_entry(loser_entry)
+			log.append(
+            	f"{loser_entry.task.task_type} ({loser_entry.task.task_id}) couldn't be fit after "
+            	f"{winner_entry.task.task_type} — moved to unscheduled"
+        	)
+
+		else:
+			loser_entry.start_time = _format_time(new_start)
+			loser_entry.end_time = _format_time(new_end)
+			log.append(
+            	f"{loser_entry.task.task_type} ({loser_entry.task.task_id}) moved to "
+            	f"{_format_time(new_start)}-{_format_time(new_end)} — lower priority than "
+            	f"{winner_entry.task.task_type} ({winner_entry.task.priority})"
+        	)
+
+
+	def _resolution_key(self, task: Task):
+		return (
+			_PRIORITY_ORDER.get(task.priority.lower(), len(_PRIORITY_ORDER)),
+			0 if task.preferred_time else 1,
+			task.duration,
+			task.task_id,
+		)
+
 
 @dataclass
 class DailySchedule:
@@ -338,6 +420,15 @@ class DailySchedule:
 		self.remaining_minutes = max(0, self.remaining_minutes - duration)
 		self.unscheduled_tasks = [task for task in self.unscheduled_tasks if task is not entry.task]
 
+	def remove_entry(self, entry: ScheduleEntry) -> None:
+		"""Remove a schedule entry, returning its task to unscheduled_tasks. Mirrors add_entry."""
+		self.entries = [e for e in self.entries if e is not entry]
+		duration = entry.task.duration if entry.task else 0
+		self.total_minutes_used = max(0, self.total_minutes_used - duration)
+		self.remaining_minutes += duration
+
+		if entry.task is not None and not any(t is entry.task for t in self.unscheduled_tasks):
+			self.unscheduled_tasks.append(entry.task)
 
 @dataclass
 class ScheduleEntry:

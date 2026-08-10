@@ -1,0 +1,43 @@
+flowchart TD
+    subgraph INPUT["👤 Input"]
+        Owner(["Owner"])
+        UIin["Streamlit UI (app.py)<br/>add / edit owner, pets, tasks"]
+        Owner --> UIin
+    end
+
+    UIin -->|Owner + Pets + Tasks| Planner
+
+    subgraph AGENT["🤖 Agentic Core — ScheduleAgent.build_resolved_plan()"]
+        Planner["Planner<br/>Scheduler.create_daily_plan()<br/>sort_tasks · filter_by_constraints"]
+        Checker["Checker<br/>Scheduler.find_conflict_pairs()"]
+        Decision{"Conflicts remain AND\nattempts < max_attempts?"}
+        Resolver["Resolver<br/>ScheduleAgent.resolve_conflicts()<br/>shift loser after winner, or drop to unscheduled"]
+        Reporter["Reporter<br/>resolution log (plain-language)<br/>+ Scheduler.detect_conflicts() for anything still unresolved"]
+
+        Planner --> Checker --> Decision
+        Decision -->|yes| Resolver --> Checker
+        Decision -->|no| Reporter
+    end
+
+    subgraph OUTPUT["📋 Output"]
+        Schedule["Daily schedule + resolution log<br/>+ remaining conflict warnings"]
+        UIout["Streamlit UI renders schedule<br/>+ st.info(resolutions) / st.warning(remaining)"]
+        Schedule --> UIout
+    end
+    Reporter --> Schedule
+
+    subgraph HUMAN["🧍 Human-in-the-loop"]
+        Review["Owner reviews plan:\naccept · edit task · mark complete"]
+    end
+    UIout --> Review
+    Review -->|edits feed back in| UIin
+
+    subgraph RELIABILITY["✅ Reliability & Testing (offline, dev-time)"]
+        Fixtures["Fixture scenarios\n(known conflicts, edge cases)"]
+        TestSuite["pytest: test_pawpal_system.py"]
+        Checks["Convergence · Determinism\nNo-regression checks"]
+        Fixtures --> TestSuite --> Checks
+        Checks -->|fail| CodeFix["Fix Scheduler logic"] --> TestSuite
+    end
+    TestSuite -.->|exercises directly, bypassing UI| AGENT
+    Checks -.->|must pass before merging changes| AGENT

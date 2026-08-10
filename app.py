@@ -2,7 +2,7 @@ from datetime import datetime
 
 import streamlit as st
 
-from pawpal_system import Owner, Pet, Task, Scheduler, SORT_KEYS
+from pawpal_system import Owner, Pet, Task, Scheduler, ScheduleAgent, SORT_KEYS
 
 SORT_LABELS = {"priority": "Priority", "preferred_time": "Preferred Time", "status": "Completion Status"}
 
@@ -386,20 +386,26 @@ def render_schedule_section(owner: Owner) -> None:
     st.caption("Builds a daily plan for each pet within the sidebar's day window.")
 
     scheduler = Scheduler(day_start=st.session_state.day_start, day_end=st.session_state.day_end)
+    schedule_agent = ScheduleAgent(scheduler)
 
     if st.button("Generate schedule"):
         try:
-            st.session_state.schedules = scheduler.create_daily_plan(owner)
+            st.session_state.schedules = schedule_agent.build_resolved_plan(owner)
         except ValueError as exc:
             st.session_state.schedules = None
             st.error(str(exc))
 
-    schedules = st.session_state.schedules
-    if not schedules:
+    if not st.session_state.schedules:
         return
+    
+    schedules, resolution_logs = st.session_state.schedules
+    remaining = scheduler.detect_conflicts(schedules)
 
-    for conflict in scheduler.detect_conflicts(schedules):
-        st.warning(conflict)
+    for resolution in resolution_logs:
+        st.info(resolution)
+
+    for warning in remaining:
+        st.warning(warning)
 
     for schedule in schedules:
         pet_name = schedule.pet.name if schedule.pet else "Unknown pet"
