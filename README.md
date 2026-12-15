@@ -1,4 +1,4 @@
-# PawPal+
+# Conflux (formerly PawPal+)
 
 A Streamlit app that plans a pet owner's daily care tasks — and, unlike a plain scheduler, **checks its own output for conflicts and fixes them itself** before handing the plan back to the owner.
 
