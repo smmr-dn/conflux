@@ -1,5 +1,7 @@
 # Conflux (formerly PawPal+)
 
+> Conflux is becoming a shift scheduling app for cafés. The new backend is in [`backend/`](backend/README.md). Everything below describes the original pet-care app, which still runs.
+
 A Streamlit app that plans a pet owner's daily care tasks — and, unlike a plain scheduler, **checks its own output for conflicts and fixes them itself** before handing the plan back to the owner.
 
 ## Original project (Modules 1–3)
